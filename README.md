@@ -5,7 +5,8 @@ checks, backup verification from backup history, log shipping
 monitoring, blocking and deadlock diagnosis, wait statistics, index and
 statistics maintenance guidance, TempDB health, SQL Server Agent job
 health, database file and capacity checks, login, user, and role
-security review, Always On availability group monitoring concepts,
+security review, Query Store health with top queries and plan
+regression candidates, Always On availability group monitoring concepts,
 and AWS hosting guidance (RDS versus EC2) with an inventory script
 to feed that decision.
 These are the checks a DBA runs
@@ -26,7 +27,7 @@ shipping tables.
 sqlserver-dba-toolkit/
 ├── tsql/   -- T-SQL administrative scripts (health, backups, log shipping,
 │               blocking/deadlocks, waits, indexes, TempDB, Agent jobs,
-│               file and capacity checks, security review)
+│               file and capacity checks, security review, Query Store)
 └── docs/   -- script conventions, runbooks, and maintenance guidance
 ```
 
@@ -44,6 +45,7 @@ sqlserver-dba-toolkit/
 | `tsql/agent_job_health.sql` | SQL Server Agent job health: recent failures, jobs with no successful run in the threshold window, currently running and long-running jobs, jobs with no schedule, disabled jobs, unresolvable owners, and jobs with no failure notification |
 | `tsql/database_files_capacity.sql` | Database file and capacity check: per-database size and free space inside the files, file inventory with growth settings, volume free space, autogrowth audit, and virtual log file counts |
 | `tsql/security_review.sql` | Login, user, and role security review: server login inventory, server role membership, server-scope permissions, SQL login password policy, orphaned users, privileged database roles, dangerous database grants, and guest and public access |
+| `tsql/query_store_health.sql` | Query Store health per database: desired versus actual state with the read-only reason decoded, storage against the limit, capture settings, top queries by total CPU, plan regression candidates, forced plans and force failures, aborted and exception executions, and wait categories |
 | `tsql/hosting_inventory.sql` | Read-only inventory for an AWS hosting decision: edition and version, database recovery models and flags, Agent job step types, linked servers, log shipping and availability group configuration, snapshots, CLR and xp_cmdshell settings |
 
 ## Docs
@@ -57,6 +59,7 @@ sqlserver-dba-toolkit/
 | `docs/agent-job-health.md` | How to read the Agent job health check: what each section means, history retention, scheduling the check, and a troubleshooting table |
 | `docs/database-files-capacity.md` | How to read the file and capacity check: free space inside files versus free space on disk, autogrowth guidance, VLF counts, scheduling, and a troubleshooting table |
 | `docs/security-review.md` | How to read the security review: what each section means, how to fix what it finds, scheduling, and a troubleshooting table |
+| `docs/query-store.md` | How to read the Query Store check: silent read-only failure, capture modes and sizing, regression candidates versus parameter sensitivity, plan forcing discipline, scheduling, and a troubleshooting table |
 | `docs/aws-hosted-sql-server.md` | RDS versus EC2 decision guide: what RDS removes or limits, backup and recovery behavior, Multi-AZ versus availability groups, migration paths, sizing and cost notes, decision checklist |
 
 Health check with defaults:
@@ -136,6 +139,15 @@ it finds):
 sqlcmd -S db.example.local -E -i tsql\security_review.sql
 ```
 
+Query Store health (run in the target database; state and storage,
+top queries by CPU, plan regression candidates, forced plans, aborted
+executions, and wait categories; thresholds are DECLARE variables at
+the top of the script, and `docs/query-store.md` explains each section):
+
+```
+sqlcmd -S db.example.local -d <database> -E -i tsql\query_store_health.sql
+```
+
 AWS hosting inventory (run on the current instance before migration
 planning; read the output alongside `docs/aws-hosted-sql-server.md`):
 
@@ -145,8 +157,9 @@ sqlcmd -S db.example.local -E -i tsql\hosting_inventory.sql
 
 ## Assumptions
 
-- SQL Server 2016 or later. The scripts use DMVs and catalog views
-  available since then (`sys.dm_exec_requests`, `sys.dm_os_sys_info`,
+- SQL Server 2016 or later, except the Query Store check, which needs
+  2017 or later for the wait statistics views. The scripts use DMVs
+  and catalog views available since then (`sys.dm_exec_requests`, `sys.dm_os_sys_info`,
   `msdb.dbo.backupset`, the `msdb.dbo.log_shipping_monitor_*` tables).
 - Run as a login that can read the DMVs (`VIEW SERVER STATE`) and msdb
   backup and log shipping history. A sysadmin works; a dedicated monitoring
@@ -197,9 +210,14 @@ reviewed the same way: logins are checked as principals with roles and
 grants rather than as a user list, orphaned users are found by comparing
 database user SIDs against server logins, and dangerous grants are
 reported with the grant option called out, because a permission that can
-be passed on spreads further than the person it was given to. The AWS hosting material applies
-the same discipline to a platform decision: inventory the blockers first
-(log shipping, CLR, Agent step types, recovery models), then choose RDS or
+be passed on spreads further than the person it was given to. Query
+Store is checked for silent failure first (actual versus desired
+state, storage against its limit) before its data is trusted, and
+plan regressions are reported as candidates with the
+parameter-sensitivity caveat attached, because forcing a plan on a
+candidate list alone trades one incident for another. The AWS
+hosting material applies the same discipline to a platform decision:
+inventory the blockers first (log shipping, CLR, Agent step types, recovery models), then choose RDS or
 EC2 on evidence rather than on the assumption that a managed instance runs
 everything an on-premises instance runs.
 
