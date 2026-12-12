@@ -1,7 +1,8 @@
 # SQL Server DBA Toolkit
 
 Operational T-SQL for Microsoft SQL Server administration: instance health
-checks, backup verification from backup history, log shipping
+checks, backup verification and restore readiness from backup history,
+log shipping
 monitoring, blocking and deadlock diagnosis, wait statistics, index and
 statistics maintenance guidance, TempDB health, SQL Server Agent job
 health, database file and capacity checks, login, user, and role
@@ -27,7 +28,8 @@ shipping tables.
 sqlserver-dba-toolkit/
 ├── tsql/   -- T-SQL administrative scripts (health, backups, log shipping,
 │               blocking/deadlocks, waits, indexes, TempDB, Agent jobs,
-│               file and capacity checks, security review, Query Store)
+│               file and capacity checks, security review, Query Store,
+│               restore readiness)
 └── docs/   -- script conventions, runbooks, and maintenance guidance
 ```
 
@@ -37,6 +39,7 @@ sqlserver-dba-toolkit/
 |---|---|
 | `tsql/db_health_check.sql` | Instance overview: version and uptime, database state and recovery model, file space usage, recent backup presence per database, long-running requests, blocking chains |
 | `tsql/backup_verification.sql` | Backup currency per database from msdb backup history: last full, differential, and log backup, with age flags against configurable thresholds |
+| `tsql/restore_readiness.sql` | Whether a usable restore sequence exists: recovery model posture, latest full backup and the differential based on it, log chain continuity by LSN with gap detail, damaged or checksum-free backups in the chain, and the ordered restore sequence for one database |
 | `tsql/log_shipping_status.sql` | Log shipping health: primary and secondary status from the msdb log shipping monitor tables, last backup/copy/restore file and times, latency in minutes |
 | `tsql/blocking_and_deadlocks.sql` | Blocking chains with head blockers, sessions holding open transactions without active requests, and recent deadlock graphs from the system_health session |
 | `tsql/wait_statistics.sql` | Top wait types since startup with signal/resource split, plus sessions waiting right now; idle waits excluded |
@@ -54,6 +57,7 @@ sqlserver-dba-toolkit/
 |---|---|
 | `docs/script-conventions.md` | Conventions every script follows |
 | `docs/log-shipping-runbook.md` | Log shipping troubleshooting runbook |
+| `docs/backup-restore-recovery.md` | Recovery models, how the backup chain links by LSN, reading the restore readiness check, the restore sequence with tail-log backup and point-in-time restore, restore testing discipline, and a troubleshooting table |
 | `docs/index-maintenance.md` | Reorganize vs rebuild, statistics strategy, and how to schedule maintenance |
 | `docs/always-on-availability-groups.md` | Availability group monitoring: replica state, sync queues and lag, failover readiness, what to alert on |
 | `docs/agent-job-health.md` | How to read the Agent job health check: what each section means, history retention, scheduling the check, and a troubleshooting table |
@@ -74,6 +78,15 @@ DECLARE variables at the top of the script; edit them there:
 
 ```
 sqlcmd -S db.example.local -E -i tsql\backup_verification.sql
+```
+
+Restore readiness (recovery posture, restore base, log chain gaps, and
+the ordered restore sequence when `@DatabaseName` is set in the script;
+thresholds are DECLARE variables at the top, and
+`docs/backup-restore-recovery.md` explains each section):
+
+```
+sqlcmd -S db.example.local -E -i tsql\restore_readiness.sql
 ```
 
 Log shipping status:
@@ -192,7 +205,11 @@ the instance, and confirm it agrees.
 
 SQL Server operations as practiced: backup verification from msdb history
 rather than job success alone (a backup job can succeed and still write
-nothing useful), log shipping monitored from the monitor tables with
+nothing useful), restore readiness checked as a chain rather than a
+recent file (the differential must be based on the full backup that is
+actually kept, and the log backups must link by LSN with no gap, or
+recovery stops at the break no matter how recent the later backups
+look), log shipping monitored from the monitor tables with
 latency in minutes so a drifting secondary is visible before it matters,
 blocking diagnosed as chains with the head blocker identified rather
 than as isolated blocked sessions, waits reported with the signal and
