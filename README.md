@@ -4,7 +4,8 @@ Operational T-SQL for Microsoft SQL Server administration: instance health
 checks, backup verification and restore readiness from backup history,
 log shipping
 monitoring, blocking and deadlock diagnosis, wait statistics, index and
-statistics maintenance guidance, TempDB health, SQL Server Agent job
+statistics maintenance guidance, index usage health (missing,
+unused, and write-heavy indexes), TempDB health, SQL Server Agent job
 health, database file and capacity checks, login, user, and role
 security review, Query Store health with top queries and plan
 regression candidates, Always On availability group monitoring concepts,
@@ -44,6 +45,7 @@ sqlserver-dba-toolkit/
 | `tsql/blocking_and_deadlocks.sql` | Blocking chains with head blockers, sessions holding open transactions without active requests, and recent deadlock graphs from the system_health session |
 | `tsql/wait_statistics.sql` | Top wait types since startup with signal/resource split, plus sessions waiting right now; idle waits excluded |
 | `tsql/index_maintenance_candidates.sql` | Fragmented index candidates with reorganize/rebuild guidance, and stale statistics with high modification counts (reports only) |
+| `tsql/index_usage_health.sql` | Index usage health in one database: observation window since startup, missing index candidates ranked by estimated improvement, unused and write-heavy nonclustered indexes with size and update cost, and disabled indexes (reports only, generates no CREATE or DROP statements) |
 | `tsql/tempdb_health.sql` | TempDB file layout, space usage by category, top consumers, version store transactions, and current PAGELATCH contention on TempDB pages |
 | `tsql/agent_job_health.sql` | SQL Server Agent job health: recent failures, jobs with no successful run in the threshold window, currently running and long-running jobs, jobs with no schedule, disabled jobs, unresolvable owners, and jobs with no failure notification |
 | `tsql/database_files_capacity.sql` | Database file and capacity check: per-database size and free space inside the files, file inventory with growth settings, volume free space, autogrowth audit, and virtual log file counts |
@@ -59,6 +61,7 @@ sqlserver-dba-toolkit/
 | `docs/log-shipping-runbook.md` | Log shipping troubleshooting runbook |
 | `docs/backup-restore-recovery.md` | Recovery models, how the backup chain links by LSN, reading the restore readiness check, the restore sequence with tail-log backup and point-in-time restore, restore testing discipline, and a troubleshooting table |
 | `docs/index-maintenance.md` | Reorganize vs rebuild, statistics strategy, and how to schedule maintenance |
+| `docs/index-usage-health.md` | How to read the index usage check: the observation window trap, consolidating missing index suggestions instead of creating them as generated, foreign key and business cycle checks before dropping an unused index, and what a disabled clustered or unique index actually breaks |
 | `docs/always-on-availability-groups.md` | Availability group monitoring: replica state, sync queues and lag, failover readiness, what to alert on |
 | `docs/agent-job-health.md` | How to read the Agent job health check: what each section means, history retention, scheduling the check, and a troubleshooting table |
 | `docs/database-files-capacity.md` | How to read the file and capacity check: free space inside files versus free space on disk, autogrowth guidance, VLF counts, scheduling, and a troubleshooting table |
@@ -116,6 +119,16 @@ reports only, changes nothing):
 
 ```
 sqlcmd -S db.example.local -d <database> -E -i tsql\index_maintenance_candidates.sql
+```
+
+Index usage health (run in the target database; missing, unused, and
+write-heavy indexes plus disabled indexes, with the observation window
+printed first because every counter resets at startup; thresholds are
+DECLARE variables at the top of the script, and
+`docs/index-usage-health.md` explains each section):
+
+```
+sqlcmd -S db.example.local -d <database> -E -i tsql\index_usage_health.sql
 ```
 
 TempDB health:
@@ -211,7 +224,11 @@ actually kept, and the log backups must link by LSN with no gap, or
 recovery stops at the break no matter how recent the later backups
 look), log shipping monitored from the monitor tables with
 latency in minutes so a drifting secondary is visible before it matters,
-blocking diagnosed as chains with the head blocker identified rather
+index usage judged against the observation window that produced the
+counters, so an index serving a month-end job is not dropped for
+looking unused since Tuesday's restart, and missing index suggestions
+consolidated into a design instead of created as generated, blocking
+diagnosed as chains with the head blocker identified rather
 than as isolated blocked sessions, waits reported with the signal and
 resource split so CPU pressure and resource pressure are not confused,
 and instance health checks that separate configuration facts from current
